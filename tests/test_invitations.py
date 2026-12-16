@@ -6,6 +6,25 @@ import pytest
 
 import nordvpn
 
+ALL_DENIED = [
+    "--allow-incoming-traffic=false",
+    "--allow-traffic-routing=false",
+    "--allow-local-network-access=false",
+    "--allow-peer-send-files=false",
+]
+ALL_GRANTED = [flag.replace("=false", "=true") for flag in ALL_DENIED]
+EVERY_PERMISSION = {"incoming": True, "routing": True, "local": True, "fileshare": True}
+
+# What `nordvpn meshnet inv list` prints (cli/cli_mesh_invite.go in nordvpn-linux).
+CLI_OUTPUT = """\
+Sent Invites:
+Email: outgoing@example.com
+Email: second@example.com
+
+Received Invites:
+Email: incoming@example.com (linux)
+Email: no-os@example.com \n"""
+
 
 # ---------------------------------------------------------------------------
 # _parse_invitations
@@ -13,49 +32,38 @@ import nordvpn
 
 class TestParseInvitations:
     def test_empty_output(self):
-        result = nordvpn._parse_invitations("")
-        assert result == {"sent": [], "received": []}
+        assert nordvpn._parse_invitations("") == {"sent": [], "received": []}
 
-    def test_sent_invitations(self):
-        raw = """\
-Sent Invitations:
-user1@example.com
-user2@example.com
-"""
+    def test_cli_output(self):
+        result = nordvpn._parse_invitations(CLI_OUTPUT)
+        assert result["sent"] == ["outgoing@example.com", "second@example.com"]
+        assert result["received"] == ["incoming@example.com", "no-os@example.com"]
+
+    def test_no_invites_placeholder_is_not_an_invitation(self):
+        raw = "Sent Invites:\n[no invites]\n\nReceived Invites:\n[no invites]\n"
+        assert nordvpn._parse_invitations(raw) == {"sent": [], "received": []}
+
+    def test_only_received(self):
+        raw = "Sent Invites:\n[no invites]\n\nReceived Invites:\nEmail: sender@example.com (android)\n"
         result = nordvpn._parse_invitations(raw)
-        assert result["sent"] == ["user1@example.com", "user2@example.com"]
-        assert result["received"] == []
+        assert result == {"sent": [], "received": ["sender@example.com"]}
 
-    def test_received_invitations(self):
-        raw = """\
-Received Invitations:
-sender@example.com
-"""
+    def test_colour_codes_are_ignored(self):
+        raw = "\x1b[1mSent Invites:\x1b[0m\n\x1b[33mEmail\x1b[0m: \x1b[33muser@example.com\x1b[0m\n"
+        assert nordvpn._parse_invitations(raw)["sent"] == ["user@example.com"]
+
+    def test_older_header_and_bare_email_lines(self):
+        raw = "Sent Invitations:\n--------------\nuser@example.com\n\nReceived Invitations:\nsender@example.com\n"
         result = nordvpn._parse_invitations(raw)
-        assert result["sent"] == []
-        assert result["received"] == ["sender@example.com"]
+        assert result == {"sent": ["user@example.com"], "received": ["sender@example.com"]}
 
-    def test_both_sections(self):
-        raw = """\
-Sent Invitations:
-outgoing@example.com
+    def test_lines_before_the_first_header_are_ignored(self):
+        raw = "New feature - contact support@example.com\nSent Invites:\nEmail: user@example.com\n"
+        assert nordvpn._parse_invitations(raw)["sent"] == ["user@example.com"]
 
-Received Invitations:
-incoming@example.com
-"""
-        result = nordvpn._parse_invitations(raw)
-        assert "outgoing@example.com" in result["sent"]
-        assert "incoming@example.com" in result["received"]
-
-    def test_separator_lines_ignored(self):
-        raw = """\
-Sent Invitations:
---------------
-user@example.com
---------------
-"""
-        result = nordvpn._parse_invitations(raw)
-        assert result["sent"] == ["user@example.com"]
+    def test_lines_without_an_email_are_ignored(self):
+        raw = "Received Invites:\nEmail: sender@example.com (linux)\nExpires in: 3 days\n"
+        assert nordvpn._parse_invitations(raw)["received"] == ["sender@example.com"]
 
 
 # ---------------------------------------------------------------------------
@@ -68,10 +76,54 @@ class TestListInvitations:
             result = nordvpn.list_invitations()
         assert result == {"sent": [], "received": []}
 
+    def test_parses_cli_output(self):
+        with patch("nordvpn._run", return_value=(0, CLI_OUTPUT.strip(), "")):
+            result = nordvpn.list_invitations()
+        assert result["received"] == ["incoming@example.com", "no-os@example.com"]
+
 
 # ---------------------------------------------------------------------------
-# send_invitation
+# send_invitation / accept_invitation
 # ---------------------------------------------------------------------------
+
+@pytest.fixture(params=[("send", nordvpn.send_invitation), ("accept", nordvpn.accept_invitation)], ids=["send", "accept"])
+def invitation_action(request):
+    """Sending and accepting take the same permissions, so they share these tests."""
+    return request.param
+
+
+def _command(action, permissions):
+    with patch("nordvpn._run", return_value=(0, "", "")) as mock_run:
+        action("user@example.com", permissions=permissions)
+    return mock_run.call_args[0][0]
+
+
+class TestInvitationPermissions:
+    def test_command_and_email(self, invitation_action):
+        subcommand, action = invitation_action
+        command = _command(action, {})
+        assert command[:4] == ["nordvpn", "meshnet", "inv", subcommand]
+        assert command[-1] == "user@example.com"
+
+    @pytest.mark.parametrize("permissions", [{}, None, {"incoming": False, "routing": False}])
+    def test_nothing_granted_is_spelled_out(self, invitation_action, permissions):
+        """A missing flag would make the CLI grant its own defaults."""
+        assert _command(invitation_action[1], permissions)[4:-1] == ALL_DENIED
+
+    def test_everything_granted(self, invitation_action):
+        assert _command(invitation_action[1], EVERY_PERMISSION)[4:-1] == ALL_GRANTED
+
+    @pytest.mark.parametrize("permission, flag", [
+        ("incoming", "--allow-incoming-traffic"),
+        ("routing", "--allow-traffic-routing"),
+        ("local", "--allow-local-network-access"),
+        ("fileshare", "--allow-peer-send-files"),
+    ])
+    def test_single_permission(self, invitation_action, permission, flag):
+        flags = _command(invitation_action[1], {permission: True})[4:-1]
+        assert f"{flag}=true" in flags
+        assert sum(value.endswith("=false") for value in flags) == 3
+
 
 class TestSendInvitation:
     def test_success(self):
@@ -80,73 +132,21 @@ class TestSendInvitation:
         assert ok is True
         assert "user@example.com" in msg
 
-    def test_email_is_last_argument(self):
-        with patch("nordvpn._run", return_value=(0, "", "")) as mock_run:
-            nordvpn.send_invitation("user@example.com", permissions={"incoming": True})
-        cmd = mock_run.call_args[0][0]
-        assert cmd[-1] == "user@example.com"
-
-    def test_incoming_permission(self):
-        with patch("nordvpn._run", return_value=(0, "", "")) as mock_run:
-            nordvpn.send_invitation("user@example.com", permissions={"incoming": True})
-        cmd = mock_run.call_args[0][0]
-        assert "--allow-incoming-traffic" in cmd
-        assert "--allow-traffic-routing" not in cmd
-
-    def test_routing_permission(self):
-        with patch("nordvpn._run", return_value=(0, "", "")) as mock_run:
-            nordvpn.send_invitation("user@example.com", permissions={"routing": True})
-        cmd = mock_run.call_args[0][0]
-        assert "--allow-traffic-routing" in cmd
-
-    def test_local_permission(self):
-        with patch("nordvpn._run", return_value=(0, "", "")) as mock_run:
-            nordvpn.send_invitation("user@example.com", permissions={"local": True})
-        cmd = mock_run.call_args[0][0]
-        assert "--allow-local-network" in cmd
-
-    def test_fileshare_permission(self):
-        with patch("nordvpn._run", return_value=(0, "", "")) as mock_run:
-            nordvpn.send_invitation("user@example.com", permissions={"fileshare": True})
-        cmd = mock_run.call_args[0][0]
-        assert "--allow-peer-send-files" in cmd
-
-    def test_all_permissions(self):
-        perms = {"incoming": True, "routing": True, "local": True, "fileshare": True}
-        with patch("nordvpn._run", return_value=(0, "", "")) as mock_run:
-            nordvpn.send_invitation("user@example.com", permissions=perms)
-        cmd = mock_run.call_args[0][0]
-        assert "--allow-incoming-traffic" in cmd
-        assert "--allow-traffic-routing" in cmd
-        assert "--allow-local-network" in cmd
-        assert "--allow-peer-send-files" in cmd
-
-    def test_no_permissions_no_flags(self):
-        with patch("nordvpn._run", return_value=(0, "", "")) as mock_run:
-            nordvpn.send_invitation("user@example.com", permissions={})
-        cmd = mock_run.call_args[0][0]
-        assert "--allow-incoming-traffic" not in cmd
-        assert "--allow-traffic-routing" not in cmd
-        assert "--allow-local-network" not in cmd
-        assert "--allow-peer-send-files" not in cmd
-
-    def test_none_permissions_no_flags(self):
-        with patch("nordvpn._run", return_value=(0, "", "")) as mock_run:
-            nordvpn.send_invitation("user@example.com", permissions=None)
-        cmd = mock_run.call_args[0][0]
-        assert "--allow-incoming-traffic" not in cmd
-
-    def test_false_permissions_excluded(self):
-        with patch("nordvpn._run", return_value=(0, "", "")) as mock_run:
-            nordvpn.send_invitation("user@example.com", permissions={"incoming": False, "routing": False})
-        cmd = mock_run.call_args[0][0]
-        assert "--allow-incoming-traffic" not in cmd
-        assert "--allow-traffic-routing" not in cmd
-
     def test_failure(self):
         with patch("nordvpn._run", return_value=(1, "", "error")):
-            ok, _ = nordvpn.send_invitation("user@example.com")
+            assert nordvpn.send_invitation("user@example.com") == (False, "error")
+
+
+class TestAcceptInvitation:
+    def test_success(self):
+        with patch("nordvpn._run", return_value=(0, "Accepted.", "")):
+            assert nordvpn.accept_invitation("sender@example.com") == (True, "Accepted.")
+
+    def test_failure(self):
+        with patch("nordvpn._run", return_value=(1, "no invitation from 'sender@example.com' was found", "")):
+            ok, msg = nordvpn.accept_invitation("sender@example.com")
         assert ok is False
+        assert "no invitation" in msg
 
 
 # ---------------------------------------------------------------------------
@@ -159,70 +159,14 @@ class TestRevokeInvitation:
             ok, _ = nordvpn.revoke_invitation("user@example.com")
         assert ok is True
 
-    def test_email_in_command(self):
+    def test_command(self):
         with patch("nordvpn._run", return_value=(0, "", "")) as mock_run:
             nordvpn.revoke_invitation("user@example.com")
-        cmd = mock_run.call_args[0][0]
-        assert "user@example.com" in cmd
+        assert mock_run.call_args[0][0] == ["nordvpn", "meshnet", "inv", "revoke", "user@example.com"]
 
     def test_failure(self):
         with patch("nordvpn._run", return_value=(1, "", "Not found.")):
             ok, _ = nordvpn.revoke_invitation("user@example.com")
-        assert ok is False
-
-
-# ---------------------------------------------------------------------------
-# accept_invitation
-# ---------------------------------------------------------------------------
-
-class TestAcceptInvitation:
-    def test_success(self):
-        with patch("nordvpn._run", return_value=(0, "Accepted.", "")):
-            ok, _ = nordvpn.accept_invitation("sender@example.com")
-        assert ok is True
-
-    def test_email_is_last_argument(self):
-        with patch("nordvpn._run", return_value=(0, "", "")) as mock_run:
-            nordvpn.accept_invitation("sender@example.com", permissions={"incoming": True})
-        cmd = mock_run.call_args[0][0]
-        assert cmd[-1] == "sender@example.com"
-
-    def test_incoming_permission(self):
-        with patch("nordvpn._run", return_value=(0, "", "")) as mock_run:
-            nordvpn.accept_invitation("sender@example.com", permissions={"incoming": True})
-        cmd = mock_run.call_args[0][0]
-        assert "--allow-incoming-traffic" in cmd
-        assert "--allow-traffic-routing" not in cmd
-
-    def test_all_permissions(self):
-        perms = {"incoming": True, "routing": True, "local": True, "fileshare": True}
-        with patch("nordvpn._run", return_value=(0, "", "")) as mock_run:
-            nordvpn.accept_invitation("sender@example.com", permissions=perms)
-        cmd = mock_run.call_args[0][0]
-        assert "--allow-incoming-traffic" in cmd
-        assert "--allow-traffic-routing" in cmd
-        assert "--allow-local-network" in cmd
-        assert "--allow-peer-send-files" in cmd
-
-    def test_no_permissions_no_flags(self):
-        """Accepting with explicit empty permissions grants nothing, not all."""
-        with patch("nordvpn._run", return_value=(0, "", "")) as mock_run:
-            nordvpn.accept_invitation("sender@example.com", permissions={})
-        cmd = mock_run.call_args[0][0]
-        assert "--allow-incoming-traffic" not in cmd
-        assert "--allow-traffic-routing" not in cmd
-        assert "--allow-local-network" not in cmd
-        assert "--allow-peer-send-files" not in cmd
-
-    def test_none_permissions_no_flags(self):
-        with patch("nordvpn._run", return_value=(0, "", "")) as mock_run:
-            nordvpn.accept_invitation("sender@example.com", permissions=None)
-        cmd = mock_run.call_args[0][0]
-        assert "--allow-incoming-traffic" not in cmd
-
-    def test_failure(self):
-        with patch("nordvpn._run", return_value=(1, "", "error")):
-            ok, _ = nordvpn.accept_invitation("sender@example.com")
         assert ok is False
 
 
@@ -235,6 +179,11 @@ class TestDenyInvitation:
         with patch("nordvpn._run", return_value=(0, "Denied.", "")):
             ok, _ = nordvpn.deny_invitation("sender@example.com")
         assert ok is True
+
+    def test_command(self):
+        with patch("nordvpn._run", return_value=(0, "", "")) as mock_run:
+            nordvpn.deny_invitation("sender@example.com")
+        assert mock_run.call_args[0][0] == ["nordvpn", "meshnet", "inv", "deny", "sender@example.com"]
 
     def test_failure(self):
         with patch("nordvpn._run", return_value=(1, "", "error")):

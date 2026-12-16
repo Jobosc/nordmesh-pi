@@ -431,26 +431,33 @@ def list_invitations() -> dict:
     return _parse_invitations(out)
 
 
+_EMAIL_RE = re.compile(r"[^\s:()]+@[^\s:()]+")
+
+
 def _parse_invitations(raw: str) -> dict:
-    sent = []
-    received = []
+    """Collect the email addresses under each `nordvpn meshnet inv list` header.
+
+    The CLI prints "Sent Invites:" and "Received Invites:", each followed by
+    "Email: someone@example.com (os)" lines, or "[no invites]" when empty.
+    """
+    invitations = {"sent": [], "received": []}
     section = None
-    for line in raw.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("-"):
-            continue
-        low = stripped.lower()
-        if "sent" in low and "invitation" in low:
-            section = "sent"
-            continue
-        if "received" in low and "invitation" in low:
-            section = "received"
-            continue
-        if section == "sent" and stripped:
-            sent.append(stripped)
-        elif section == "received" and stripped:
-            received.append(stripped)
-    return {"sent": sent, "received": received}
+    for line in _strip_ansi(raw).splitlines():
+        header = _invitation_section(line)
+        email = _EMAIL_RE.search(line)
+        if header:
+            section = header
+        elif section and email:
+            invitations[section].append(email.group(0))
+    return invitations
+
+
+def _invitation_section(line: str) -> str | None:
+    """Return "sent" or "received" if the line is one of the list headers."""
+    low = line.strip().lower()
+    if not low.endswith(":") or "invit" not in low:
+        return None
+    return next((name for name in ("sent", "received") if name in low), None)
 
 
 # --- Permissions ---
@@ -481,20 +488,27 @@ def set_all_permissions(peer: str, perms: dict[str, bool]) -> list[tuple[str, bo
 
 # --- Invitations ---
 
+_INVITATION_FLAGS = {
+    "incoming": "--allow-incoming-traffic",
+    "routing": "--allow-traffic-routing",
+    "local": "--allow-local-network-access",
+    "fileshare": "--allow-peer-send-files",
+}
+
+
+def _invitation_flags(permissions: dict[str, bool] | None) -> list[str]:
+    """Spell out every permission as an explicit --flag=true/false.
+
+    For a flag that is left out, the CLI falls back to its own default, which
+    grants incoming traffic, local network access and file sharing.
+    """
+    granted = permissions or {}
+    return [f"{flag}={'true' if granted.get(name) else 'false'}" for name, flag in _INVITATION_FLAGS.items()]
+
+
 def send_invitation(email: str, permissions: dict[str, bool] | None = None) -> tuple[bool, str]:
-    """Send a meshnet invitation to an email address with optional permissions."""
-    cmd = ["nordvpn", "meshnet", "inv", "send"]
-    if permissions is not None:
-        if permissions.get("incoming"):
-            cmd.append("--allow-incoming-traffic")
-        if permissions.get("routing"):
-            cmd.append("--allow-traffic-routing")
-        if permissions.get("local"):
-            cmd.append("--allow-local-network")
-        if permissions.get("fileshare"):
-            cmd.append("--allow-peer-send-files")
-    cmd.append(email)
-    code, out, err = _run(cmd)
+    """Send a meshnet invitation to an email address with the given permissions."""
+    code, out, err = _run(["nordvpn", "meshnet", "inv", "send", *_invitation_flags(permissions), email])
     if code == 0:
         return True, f"Invitation sent to {email}."
     return False, out or err
@@ -506,18 +520,7 @@ def revoke_invitation(email: str) -> tuple[bool, str]:
 
 
 def accept_invitation(email: str, permissions: dict[str, bool] | None = None) -> tuple[bool, str]:
-    cmd = ["nordvpn", "meshnet", "inv", "accept"]
-    if permissions is not None:
-        if permissions.get("incoming"):
-            cmd.append("--allow-incoming-traffic")
-        if permissions.get("routing"):
-            cmd.append("--allow-traffic-routing")
-        if permissions.get("local"):
-            cmd.append("--allow-local-network")
-        if permissions.get("fileshare"):
-            cmd.append("--allow-peer-send-files")
-    cmd.append(email)
-    code, out, err = _run(cmd)
+    code, out, err = _run(["nordvpn", "meshnet", "inv", "accept", *_invitation_flags(permissions), email])
     return code == 0, out or err
 
 

@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""A stand-in for the NordVPN CLI, used by the integration tests.
+
+It prints what the real `nordvpn` prints (formats taken from the
+NordSecurity/nordvpn-linux source) and rejects unknown flags the way the real
+CLI does, so the tests catch wrong command lines and broken output parsing.
+State lives in the JSON file named by FAKE_NORDVPN_STATE.
+"""
+
+import json
+import os
+import sys
+
+INVITATION_FLAGS = {
+    "--allow-incoming-traffic": ("incoming", True),
+    "--allow-traffic-routing": ("routing", False),
+    "--allow-local-network-access": ("local_network", True),
+    "--allow-peer-send-files": ("fileshare", True),
+}
+PEER_PERMISSIONS = {"incoming": "incoming", "routing": "routing", "local": "local_network", "fileshare": "fileshare"}
+PERMISSION_LINES = [
+    ("Allow Incoming Traffic", "incoming"),
+    ("Allow Routing", "routing"),
+    ("Allow Local Network Access", "local_network"),
+    ("Allow Sending Files", "fileshare"),
+    ("Allows Incoming Traffic", "allows_incoming"),
+    ("Allows Routing", "allows_routing"),
+    ("Allows Local Network Access", "allows_local_network"),
+    ("Allows Sending Files", "allows_fileshare"),
+]
+
+
+class Failure(Exception):
+    """A CLI error: printed, and the process exits with status 1."""
+
+
+def load_state() -> dict:
+    with open(os.environ["FAKE_NORDVPN_STATE"]) as f:
+        return json.load(f)
+
+
+def save_state(state: dict) -> None:
+    with open(os.environ["FAKE_NORDVPN_STATE"], "w") as f:
+        json.dump(state, f)
+
+
+def find_peer(state: dict, name: str) -> dict:
+    for peer in state["peers"]:
+        if name in (peer["hostname"], peer.get("nickname"), peer["ip"]):
+            return peer
+    raise Failure(f"Peer '{name}' is unknown.")
+
+
+def split_flags(args: list[str]) -> tuple[dict, list[str]]:
+    """Separate --flag[=value] options from positional arguments."""
+    flags, positional = {}, []
+    for arg in args:
+        name, _, value = arg.partition("=")
+        if not arg.startswith("-"):
+            positional.append(arg)
+        elif name not in INVITATION_FLAGS:
+            raise Failure(f"flag provided but not defined: {name.lstrip('-')}")
+        else:
+            flags[name] = value.lower() != "false"
+    return flags, positional
+
+
+def invitation_permissions(flags: dict) -> dict:
+    """A flag that is not given falls back to the CLI's own default."""
+    return {key: flags.get(flag, default) for flag, (key, default) in INVITATION_FLAGS.items()}
+
+
+def status(state, args):
+    exit_node = state.get("connected_to")
+    if not exit_node:
+        return "Status: Disconnected"
+    peer = find_peer(state, exit_node)
+    return f"Status: Connected\nHostname: {peer['hostname']}\nIP: {peer['ip']}\nUptime: 5 seconds"
+
+
+def account(state, args):
+    return "Account Information:\nEmail Address: me@example.com\nVPN Service: Inactive"
+
+
+def peer_list(state, args):
+    if not state["meshnet"]:
+        raise Failure("Meshnet is not enabled. Use the `nordvpn set meshnet on` command to enable it.")
+    this = state["self"]
+    lines = ["This device:", f"Hostname: {this['hostname']}", f"Nickname: {this.get('nickname') or '-'}", f"IP: {this['ip']}", ""]
+    for title, external in (("Local Peers:", False), ("External Peers:", True)):
+        peers = [p for p in state["peers"] if p["external"] is external]
+        lines += [title] + ([] if peers else ["[no peers]", ""])
+        for peer in peers:
+            lines += describe_peer(peer) + [""]
+    return "\n".join(lines)
+
+
+def describe_peer(peer: dict) -> list[str]:
+    lines = [f"Hostname: {peer['hostname']}", f"Nickname: {peer.get('nickname') or '-'}"]
+    lines += [f"Status: {peer['status']}", f"IP: {peer['ip']}", "OS: linux"]
+    for label, key in PERMISSION_LINES:
+        lines.append(f"{label}: {'enabled' if peer['permissions'].get(key) else 'disabled'}")
+    return lines
+
+
+def invitation_list(state, args):
+    sent = [f"Email: {email}" for email in state["sent"]] or ["[no invites]"]
+    received = [f"Email: {inv['email']} ({inv['os']})" for inv in state["received"]] or ["[no invites]"]
+    return "\n".join(["Sent Invites:"] + sent + ["", "Received Invites:"] + received)
+
+
+def invitation_send(state, args):
+    flags, (email,) = split_flags(args)
+    if email in state["sent"]:
+        raise Failure(f"Meshnet invitation for '{email}' already exists.")
+    state["sent"].append(email)
+    state["sent_permissions"] = invitation_permissions(flags)
+    return f"Meshnet invitation to '{email}' was sent."
+
+
+def invitation_accept(state, args):
+    flags, (email,) = split_flags(args)
+    take_received(state, email)
+    name = email.split("@")[0]
+    granted = {"allows_incoming": True, "allows_routing": True, "allows_fileshare": True}
+    state["peers"].append({
+        "hostname": f"{name}-everest.nord", "ip": "100.64.0.9", "status": "connected", "external": True,
+        "permissions": {**invitation_permissions(flags), **granted},
+    })
+    return f"Meshnet invitation from '{email}' was accepted."
+
+
+def take_received(state: dict, email: str) -> None:
+    matching = [inv for inv in state["received"] if inv["email"] == email]
+    if not matching:
+        raise Failure(f"no invitation from '{email}' was found")
+    state["received"].remove(matching[0])
+
+
+def invitation_deny(state, args):
+    take_received(state, args[0])
+    return f"Meshnet invitation from '{args[0]}' was denied."
+
+
+def invitation_revoke(state, args):
+    if args[0] not in state["sent"]:
+        raise Failure(f"no invitation from '{args[0]}' was found")
+    state["sent"].remove(args[0])
+    return f"Meshnet invitation to '{args[0]}' was revoked."
+
+
+def peer_connect(state, args):
+    peer = find_peer(state, args[0])
+    if not peer["permissions"].get("allows_routing"):
+        raise Failure(f"Meshnet peer '{args[0]}' does not allow traffic routing.")
+    state["connected_to"] = peer["hostname"]
+    return f"You are connected to Meshnet exit node '{args[0]}'."
+
+
+def disconnect(state, args):
+    was_connected = state.get("connected_to")
+    state["connected_to"] = None
+    return "You are disconnected from NordVPN." if was_connected else "You are not connected to NordVPN."
+
+
+def peer_remove(state, args):
+    state["peers"].remove(find_peer(state, args[0]))
+    return f"Peer '{args[0]}' has been removed from the meshnet."
+
+
+def peer_permission(state, args):
+    permission, action, name = args
+    if action not in ("allow", "deny"):
+        raise Failure(f"No help topic for '{action}'")
+    find_peer(state, name)["permissions"][PEER_PERMISSIONS[permission]] = action == "allow"
+    return f"Permission '{permission}' for '{name}' has been updated."
+
+
+def peer_nickname_set(state, args):
+    find_peer(state, args[0])["nickname"] = args[1]
+    return f"The nickname '{args[1]}' has been set for the peer."
+
+
+def peer_nickname_remove(state, args):
+    find_peer(state, args[0])["nickname"] = ""
+    return "The nickname has been removed for the peer."
+
+
+def device_nickname_set(state, args):
+    state["self"]["nickname"] = args[0]
+    return f"Meshnet nickname is set to '{args[0]}' successfully."
+
+
+def device_nickname_remove(state, args):
+    state["self"]["nickname"] = ""
+    return "The nickname has been removed for this machine."
+
+
+def set_meshnet(state, args):
+    state["meshnet"] = args[0] == "on"
+    return f"Meshnet is set to '{args[0]}' successfully."
+
+
+def set_lan_discovery(state, args):
+    return f"LAN Discovery is set to '{args[0]}' successfully."
+
+
+COMMANDS = {
+    ("status",): status,
+    ("account",): account,
+    ("disconnect",): disconnect,
+    ("set", "meshnet"): set_meshnet,
+    ("set", "lan-discovery"): set_lan_discovery,
+    ("meshnet", "peer", "list"): peer_list,
+    ("meshnet", "peer", "connect"): peer_connect,
+    ("meshnet", "peer", "remove"): peer_remove,
+    ("meshnet", "peer", "nickname", "set"): peer_nickname_set,
+    ("meshnet", "peer", "nickname", "remove"): peer_nickname_remove,
+    ("meshnet", "peer"): peer_permission,
+    ("meshnet", "inv", "list"): invitation_list,
+    ("meshnet", "inv", "send"): invitation_send,
+    ("meshnet", "inv", "accept"): invitation_accept,
+    ("meshnet", "inv", "deny"): invitation_deny,
+    ("meshnet", "inv", "revoke"): invitation_revoke,
+    ("meshnet", "set", "nickname"): device_nickname_set,
+    ("meshnet", "remove", "nickname"): device_nickname_remove,
+}
+
+
+def dispatch(argv: list[str]) -> str:
+    """Run the handler with the longest matching command prefix."""
+    for length in range(len(argv), 0, -1):
+        handler = COMMANDS.get(tuple(argv[:length]))
+        if handler:
+            state = load_state()
+            output = handler(state, argv[length:])
+            save_state(state)
+            return output
+    raise Failure(f"Command '{' '.join(argv)}' doesn't exist.")
+
+
+def main() -> int:
+    try:
+        print(dispatch(sys.argv[1:]))
+    except Failure as failure:
+        print(failure)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

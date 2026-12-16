@@ -587,6 +587,79 @@
             margin-top: 1px;
         }
 
+        /* Role chooser */
+        .setup-card.role-card { max-width: 640px; }
+
+        .role-options {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 1rem;
+            margin-bottom: 1.25rem;
+        }
+
+        .role-option {
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+            padding: 1.1rem;
+            text-align: left;
+            background: rgba(255,255,255,0.02);
+            border: 1px solid var(--nord-border);
+            border-radius: 10px;
+            color: var(--nord-text);
+            font-size: 0.85rem;
+            line-height: 1.5;
+            cursor: pointer;
+            transition: border-color 0.2s, background 0.2s;
+        }
+
+        .role-option strong { font-size: 1.05rem; }
+        .role-option span { color: var(--nord-muted); }
+        .role-option:hover:not(:disabled) { border-color: var(--nord-blue); }
+        .role-option:disabled { opacity: 0.5; cursor: not-allowed; }
+        .role-option.active {
+            border-color: var(--nord-blue);
+            background: rgba(70, 135, 255, 0.12);
+        }
+
+        .role-badge {
+            display: inline-block;
+            margin-left: 0.5rem;
+            padding: 0.15rem 0.6rem;
+            border-radius: 999px;
+            background: rgba(70, 135, 255, 0.15);
+            color: var(--nord-blue);
+            font-size: 0.75rem;
+            font-weight: 600;
+            vertical-align: middle;
+        }
+
+        .tab-badge {
+            display: none;
+            margin-left: 0.4rem;
+            padding: 0.05rem 0.45rem;
+            border-radius: 999px;
+            background: var(--nord-blue);
+            color: white;
+            font-size: 0.7rem;
+            font-weight: 600;
+        }
+
+        .peer-allows {
+            font-size: 0.78rem;
+            color: var(--nord-muted);
+            margin-top: 0.5rem;
+        }
+
+        .routing-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 1rem;
+            flex-wrap: wrap;
+            font-size: 0.9rem;
+        }
+
         /* Invite form inline */
         .invite-form {
             display: flex;
@@ -632,6 +705,12 @@
                         <path d="M2 11v2a1 1 0 001 1h10a1 1 0 001-1v-2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
                     </svg>
                     <span>Check for updates<span class="item-sub" id="menuVersionSub"></span></span>
+                </button>
+                <button class="logo-dropdown-item" onclick="openRoleChooser()">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                        <path d="M3 5h9M9.5 2.5L12 5 9.5 7.5M13 11H4M6.5 8.5L4 11l2.5 2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                    <span>Device role<span class="item-sub" id="menuRoleSub"></span></span>
                 </button>
             </div>
         </div>
@@ -721,6 +800,25 @@
             </div>
         </div>
 
+        <!-- Host or client -->
+        <div id="viewRole" class="setup-card role-card" style="display:none;">
+            <h2>How Is This Device Used?</h2>
+            <p>Pick the role that fits this device. You can change it at any time from the menu behind the logo.</p>
+            <div class="role-options">
+                <button class="role-option" data-role="host" onclick="chooseRole('host')">
+                    <strong>Host</strong>
+                    <span>This device runs your Meshnet. Invite other people's devices, decide what they may do, and see when they connect.</span>
+                </button>
+                <button class="role-option" data-role="client" onclick="chooseRole('client')">
+                    <strong>Client</strong>
+                    <span>This device joins someone else's Meshnet. Accept invitations, decide what the other side may do, and route your traffic through their device.</span>
+                </button>
+            </div>
+            <button class="btn btn-outline" id="btnRoleCancel" onclick="cancelRoleChange()" style="display:none;">
+                Cancel
+            </button>
+        </div>
+
         <!-- Enable Meshnet -->
         <div id="viewEnableMeshnet" class="setup-card" style="display:none;">
             <h2>Enable Meshnet</h2>
@@ -736,7 +834,7 @@
         <!-- Main Dashboard -->
         <div id="viewDashboard" style="display:none;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem; flex-wrap:wrap; gap:0.5rem;">
-                <h2 style="font-size:1.2rem;">Meshnet Dashboard</h2>
+                <h2 style="font-size:1.2rem;">Meshnet Dashboard<span class="role-badge" id="roleBadge"></span></h2>
                 <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
                     <button class="btn btn-outline btn-sm" onclick="refreshAll()">Refresh</button>
                     <button class="btn btn-outline btn-sm" onclick="disableMeshnet()">Disable Meshnet</button>
@@ -746,13 +844,34 @@
 
             <div class="tabs">
                 <button class="tab active" data-tab="peers" onclick="switchTab('peers')">Peers</button>
-                <button class="tab" data-tab="invite" onclick="switchTab('invite')">Send Invitation</button>
-                <button class="tab" data-tab="invitations" onclick="switchTab('invitations')">Invitations</button>
-                <button class="tab" data-tab="connections" onclick="switchTab('connections')">Connection Log</button>
+                <button class="tab" data-tab="invite" data-roles="host" onclick="switchTab('invite')">Send Invitation</button>
+                <button class="tab" data-tab="invitations" onclick="switchTab('invitations')">Invitations<span class="tab-badge" id="invitationsBadge"></span></button>
+                <button class="tab" data-tab="connections" data-roles="host" onclick="switchTab('connections')">Connection Log</button>
             </div>
 
             <!-- Peers Tab -->
             <div class="tab-panel active" id="tabPeers">
+                <div class="card" data-roles="client">
+                    <div class="card-header">
+                        <h3>Traffic Routing</h3>
+                    </div>
+                    <div class="routing-row">
+                        <span id="routingStatus">Checking…</span>
+                        <button class="btn btn-outline btn-sm" id="btnStopRouting" onclick="stopRouting()" style="display:none;">Stop Routing</button>
+                    </div>
+                    <p class="log-note" style="margin:0.75rem 0 0;">
+                        Use <strong>Route Traffic</strong> on a device below to send all internet traffic of this device through it.
+                        The button appears on devices that allow you to route traffic.
+                    </p>
+                </div>
+                <div class="card">
+                    <div class="card-header">
+                        <h3>This Device</h3>
+                    </div>
+                    <div id="selfDevice">
+                        <div class="empty">Loading...</div>
+                    </div>
+                </div>
                 <div class="card">
                     <div class="card-header">
                         <h3>My Devices</h3>
@@ -788,16 +907,16 @@
                     </div>
                     <h4 style="font-size:0.85rem; color:var(--nord-muted); margin-bottom:0.75rem;">Grant permissions with invitation:</h4>
                     <div class="permissions" id="invPerms">
-                        <label class="perm-toggle" data-perm="incoming" onclick="this.classList.toggle('active')">
+                        <label class="perm-toggle active" data-perm="incoming" onclick="this.classList.toggle('active')">
                             Incoming Traffic
                         </label>
                         <label class="perm-toggle" data-perm="routing" onclick="this.classList.toggle('active')">
                             Traffic Routing
                         </label>
-                        <label class="perm-toggle" data-perm="local" onclick="this.classList.toggle('active')">
+                        <label class="perm-toggle active" data-perm="local" onclick="this.classList.toggle('active')">
                             Local Network
                         </label>
-                        <label class="perm-toggle" data-perm="fileshare" onclick="this.classList.toggle('active')">
+                        <label class="perm-toggle active" data-perm="fileshare" onclick="this.classList.toggle('active')">
                             File Sharing
                         </label>
                     </div>
@@ -806,10 +925,9 @@
 
             <!-- Invitations Tab -->
             <div class="tab-panel" id="tabInvitations">
-                <div class="card">
+                <div class="card" data-roles="host">
                     <div class="card-header">
                         <h3>Sent Invitations</h3>
-                        <button class="btn btn-outline btn-sm" onclick="loadInvitations()">Refresh</button>
                     </div>
                     <div id="sentInvitations">
                         <div class="empty">Loading...</div>
@@ -818,7 +936,11 @@
                 <div class="card">
                     <div class="card-header">
                         <h3>Received Invitations</h3>
+                        <button class="btn btn-outline btn-sm" onclick="loadInvitations()">Refresh</button>
                     </div>
+                    <p class="log-note" data-roles="client">
+                        Accept an invitation to join that person's Meshnet. The highlighted permissions are what you grant their devices.
+                    </p>
                     <div id="receivedInvitations">
                         <div class="empty">Loading...</div>
                     </div>
@@ -883,7 +1005,7 @@
         }
 
         // --- Views ---
-        const VIEWS = ['viewConnecting', 'viewDaemonError', 'viewInstall', 'viewLogin', 'viewEnableMeshnet', 'viewDashboard'];
+        const VIEWS = ['viewConnecting', 'viewDaemonError', 'viewInstall', 'viewLogin', 'viewRole', 'viewEnableMeshnet', 'viewDashboard'];
 
         function showView(id) {
             VIEWS.forEach(v => {
@@ -924,6 +1046,65 @@
             document.getElementById('lblLoggedIn').textContent = '--';
             document.getElementById('dotMeshnet').className = 'status-dot';
             document.getElementById('lblMeshnet').textContent = '--';
+        }
+
+        // --- Host / client role ---
+        // A host runs the Meshnet and invites others; a client joins someone
+        // else's. The role is stored on the device and decides which parts of
+        // the dashboard are shown. null until the user has picked one.
+        const ROLE_LABELS = { host: 'Host', client: 'Client' };
+        let _role = null;
+
+        function isClient() {
+            return _role === 'client';
+        }
+
+        function updateRoleMenu() {
+            document.getElementById('menuRoleSub').textContent =
+                _role ? `Currently: ${ROLE_LABELS[_role]}` : 'Not chosen yet';
+        }
+
+        /** Show only the dashboard parts that belong to the current role. */
+        function applyRole() {
+            document.getElementById('roleBadge').textContent = ROLE_LABELS[_role] || '';
+            document.querySelectorAll('[data-roles]').forEach(el => {
+                el.style.display = el.dataset.roles.split(' ').includes(_role) ? '' : 'none';
+            });
+            const activeTab = document.querySelector('.tab.active');
+            if (!activeTab || activeTab.style.display === 'none') switchTab('peers');
+        }
+
+        function showRoleChooser() {
+            document.getElementById('btnRoleCancel').style.display = _role ? '' : 'none';
+            document.querySelectorAll('.role-option').forEach(el => {
+                el.classList.toggle('active', el.dataset.role === _role);
+                el.disabled = false;
+            });
+            showView('viewRole');
+        }
+
+        function openRoleChooser() {
+            document.getElementById('logoDropdown').classList.remove('open');
+            document.getElementById('logoBtn').setAttribute('aria-expanded', 'false');
+            showRoleChooser();
+        }
+
+        async function chooseRole(role) {
+            const options = document.querySelectorAll('.role-option');
+            options.forEach(el => { el.disabled = true; });
+            let r;
+            try {
+                r = await api('/api/role', 'POST', { role });
+            } catch (err) {
+                r = { success: false, message: 'Could not save the role.' };
+            }
+            options.forEach(el => { el.disabled = false; });
+            toast(r.message, r.success ? 'success' : 'error');
+            if (r.success) checkStatus();
+        }
+
+        function cancelRoleChange() {
+            checkStatus();
         }
 
         // --- Tab switching ---
@@ -1011,6 +1192,8 @@
             resetConnectionRetries();
 
             updateStatusBar(status);
+            _role = ROLE_LABELS[status.role] ? status.role : null;
+            updateRoleMenu();
             const btn = document.getElementById('logoBtn');
             if (status.logged_in) {
                 btn.style.pointerEvents = '';
@@ -1026,11 +1209,15 @@
                 showView('viewInstall');
             } else if (!status.logged_in) {
                 showView('viewLogin');
+            } else if (!_role) {
+                showRoleChooser();
             } else if (!status.meshnet_enabled) {
                 showView('viewEnableMeshnet');
             } else {
                 showView('viewDashboard');
+                applyRole();
                 loadPeers();
+                loadInvitations();
             }
         }
 
@@ -1158,7 +1345,11 @@
 
         // --- Peers ---
         async function loadPeers() {
+            // Clients see which device their traffic leaves through, so the
+            // routing state has to be known before the peers are drawn.
+            if (isClient()) await loadRouting();
             const peers = await api('/api/peers');
+            renderSelfDevice(peers.find(p => p.is_self));
             const localContainer = document.getElementById('peerListLocal');
             const externalContainer = document.getElementById('peerListExternal');
             const localPeers = peers.filter(p => p.is_local && !p.is_self);
@@ -1200,10 +1391,18 @@
                 </label>`;
             }).join('');
 
+            const exitNode = isExitNode(peer);
+            const routeButton = exitNode
+                ? `<button class="btn btn-outline btn-sm" onclick="stopRouting()">Stop Routing</button>`
+                : perms.allows_routing
+                    ? `<button class="btn btn-primary btn-sm" onclick="routeThroughPeer('${hostname}')">Route Traffic</button>`
+                    : '';
+
             return `<div class="peer">
                 <div class="peer-info">
                     <h4>
                         <span class="peer-display-name" id="display-${hostname}">${displayName}</span>
+                        ${exitNode ? '<span class="role-badge">Routing traffic</span>' : ''}
                         <button class="btn btn-outline btn-sm" style="margin-left:0.5rem; padding:0.2rem 0.5rem; font-size:0.75rem;"
                             onclick="startEditNickname('${hostname}', '${nickname}')">Edit</button>
                     </h4>
@@ -1222,11 +1421,124 @@
                         ${peer.os ? `<span>OS: ${escapeHtml(peer.os)}</span>` : ''}
                     </div>
                     <div class="permissions">${permHtml}</div>
+                    ${isClient() ? `<div class="peer-allows">${describeAllowed(perms)}</div>` : ''}
                 </div>
                 <div class="peer-actions">
+                    ${isClient() ? routeButton : ''}
                     <button class="btn btn-danger btn-sm" onclick="removePeer('${hostname}')">Remove</button>
                 </div>
             </div>`;
+        }
+
+        /** What the other device lets this one do (the peer's side of the permissions). */
+        function describeAllowed(perms) {
+            const granted = [
+                ['allows_incoming', 'reach it'],
+                ['allows_routing', 'route traffic through it'],
+                ['allows_local_network', 'reach its local network'],
+                ['allows_fileshare', 'send it files'],
+            ].filter(([key]) => perms[key]).map(([, label]) => label);
+            return granted.length
+                ? `This device lets you: ${granted.join(', ')}.`
+                : 'This device has not granted you any permissions.';
+        }
+
+        // --- Traffic routing (client) ---
+        let _routing = null;
+
+        async function loadRouting() {
+            try {
+                _routing = await api('/api/routing');
+            } catch (err) {
+                _routing = null;
+            }
+            const routed = Boolean(_routing && _routing.connected);
+            const target = routed ? (_routing.hostname || _routing.ip || 'a VPN server') : '';
+            document.getElementById('routingStatus').textContent = routed
+                ? `All traffic of this device is routed through ${target}.`
+                : 'Traffic is not routed. This device uses its own internet connection.';
+            document.getElementById('btnStopRouting').style.display = routed ? '' : 'none';
+        }
+
+        function isExitNode(peer) {
+            if (!_routing || !_routing.connected) return false;
+            const sameHost = Boolean(peer.hostname) && peer.hostname === _routing.hostname;
+            const sameIp = Boolean(peer.ip) && peer.ip === _routing.ip;
+            return sameHost || sameIp;
+        }
+
+        async function routeThroughPeer(peer) {
+            if (!confirm(`Route all internet traffic of this device through "${peer}"?`)) return;
+            showLoading('Connecting…');
+            const r = await api(`/api/peers/${encodeURIComponent(peer)}/connect`, 'POST');
+            hideLoading();
+            toast(r.message || (r.success ? 'Traffic is now routed.' : 'Could not route traffic.'), r.success ? 'success' : 'error');
+            loadPeers();
+        }
+
+        async function stopRouting() {
+            showLoading('Disconnecting…');
+            const r = await api('/api/routing/disconnect', 'POST');
+            hideLoading();
+            toast(r.message || (r.success ? 'Routing stopped.' : 'Could not stop routing.'), r.success ? 'success' : 'error');
+            loadPeers();
+        }
+
+        // --- This device ---
+        function renderSelfDevice(self) {
+            const container = document.getElementById('selfDevice');
+            if (!self) {
+                container.innerHTML = '<div class="empty">No information about this device.</div>';
+                return;
+            }
+            const hostname = escapeHtml(self.hostname || 'Unknown');
+            const nickname = self.nickname ? escapeHtml(self.nickname) : '';
+            const displayName = nickname
+                ? `${nickname} <span style="font-size:0.75rem;font-weight:400;color:var(--nord-muted);">(${hostname})</span>`
+                : hostname;
+            container.innerHTML = `<div class="peer" style="margin-bottom:0;">
+                <div class="peer-info">
+                    <h4>
+                        <span class="peer-display-name">${displayName}</span>
+                        <button class="btn btn-outline btn-sm" style="margin-left:0.5rem; padding:0.2rem 0.5rem; font-size:0.75rem;"
+                            onclick="startEditDeviceNickname()">Edit</button>
+                    </h4>
+                    <div id="selfNicknameEdit" style="display:none; margin-bottom:0.5rem;">
+                        <div style="display:flex; gap:0.4rem; align-items:center;">
+                            <input type="text" id="selfNicknameInput" placeholder="Enter nickname..."
+                                style="padding:0.3rem 0.6rem; font-size:0.85rem; width:200px;"
+                                onkeydown="if(event.key==='Enter')saveDeviceNickname()">
+                            <button class="btn btn-primary btn-sm" onclick="saveDeviceNickname()">Save</button>
+                            <button class="btn btn-outline btn-sm" onclick="cancelEditDeviceNickname()">Cancel</button>
+                        </div>
+                    </div>
+                    <div class="peer-meta">
+                        ${self.ip ? `<span>IP: ${escapeHtml(self.ip)}</span>` : ''}
+                        ${self.os ? `<span>OS: ${escapeHtml(self.os)}</span>` : ''}
+                    </div>
+                </div>
+            </div>`;
+            document.getElementById('selfNicknameInput').value = self.nickname || '';
+        }
+
+        function startEditDeviceNickname() {
+            document.getElementById('selfNicknameEdit').style.display = '';
+            document.getElementById('selfNicknameInput').focus();
+        }
+
+        function cancelEditDeviceNickname() {
+            document.getElementById('selfNicknameEdit').style.display = 'none';
+        }
+
+        async function saveDeviceNickname() {
+            const nickname = document.getElementById('selfNicknameInput').value.trim();
+            const r = await api('/api/device/nickname', 'POST', { nickname });
+            if (r.success) {
+                toast(nickname ? `This device is now called "${nickname}"` : 'Nickname removed', 'success');
+                loadPeers();
+            } else {
+                toast(r.message || 'Failed to update nickname', 'error');
+            }
         }
 
         async function togglePeerPerm(el, peer, perm) {
@@ -1275,20 +1587,45 @@
         }
 
         // --- Invitations ---
+        // Preselected to match what NordVPN grants when nothing is specified.
+        const DEFAULT_INVITATION_PERMS = ['incoming', 'local', 'fileshare'];
+        const INVITATION_PERM_LABELS = [
+            ['incoming', 'Incoming Traffic'],
+            ['routing', 'Traffic Routing'],
+            ['local', 'Local Network'],
+            ['fileshare', 'File Sharing'],
+        ];
+
+        function invitationPermToggles() {
+            return INVITATION_PERM_LABELS.map(([perm, label]) => {
+                const active = DEFAULT_INVITATION_PERMS.includes(perm) ? 'active' : '';
+                return `<label class="perm-toggle ${active}" data-perm="${perm}" onclick="this.classList.toggle('active')">${label}</label>`;
+            }).join('');
+        }
+
+        /** Every permission as an explicit true/false, read from a group of toggles. */
+        function readInvitationPerms(container) {
+            const perms = {};
+            if (!container) return perms;
+            container.querySelectorAll('.perm-toggle').forEach(el => {
+                perms[el.dataset.perm] = el.classList.contains('active');
+            });
+            return perms;
+        }
+
         async function sendInvitation() {
             const email = document.getElementById('invEmail').value.trim();
             if (!email) { toast('Enter an email address.', 'error'); return; }
-            const perms = {};
-            document.querySelectorAll('#invPerms .perm-toggle.active').forEach(el => {
-                perms[el.dataset.perm] = true;
-            });
+            const perms = readInvitationPerms(document.getElementById('invPerms'));
             showLoading('Sending invitation...');
             const r = await api('/api/invitations/send', 'POST', { email, permissions: perms });
             hideLoading();
             toast(r.message, r.success ? 'success' : 'error');
             if (r.success) {
                 document.getElementById('invEmail').value = '';
-                document.querySelectorAll('#invPerms .perm-toggle').forEach(el => el.classList.remove('active'));
+                document.querySelectorAll('#invPerms .perm-toggle').forEach(el => {
+                    el.classList.toggle('active', DEFAULT_INVITATION_PERMS.includes(el.dataset.perm));
+                });
                 loadInvitations();
             }
         }
@@ -1297,6 +1634,9 @@
             const data = await api('/api/invitations');
             const sentC = document.getElementById('sentInvitations');
             const recC = document.getElementById('receivedInvitations');
+            const badge = document.getElementById('invitationsBadge');
+            badge.textContent = data.received.length;
+            badge.style.display = data.received.length ? 'inline-block' : 'none';
 
             if (!data.sent.length) {
                 sentC.innerHTML = '<div class="empty">No sent invitations.</div>';
@@ -1322,12 +1662,7 @@
                             </div>
                         </div>
                         <div style="font-size:0.75rem;color:var(--nord-muted);margin-top:0.4rem;margin-bottom:0.2rem;">Grant permissions to sender:</div>
-                        <div class="permissions inv-accept-perms" data-inv-email="${escapeHtml(r)}">
-                            <label class="perm-toggle" data-perm="incoming" onclick="this.classList.toggle('active')">Incoming Traffic</label>
-                            <label class="perm-toggle" data-perm="routing" onclick="this.classList.toggle('active')">Traffic Routing</label>
-                            <label class="perm-toggle" data-perm="local" onclick="this.classList.toggle('active')">Local Network</label>
-                            <label class="perm-toggle" data-perm="fileshare" onclick="this.classList.toggle('active')">File Sharing</label>
-                        </div>
+                        <div class="permissions inv-accept-perms" data-inv-email="${escapeHtml(r)}">${invitationPermToggles()}</div>
                     </div>
                 `).join('');
             }
@@ -1341,15 +1676,8 @@
         }
 
         async function acceptInv(email) {
-            const perms = {};
-            for (const c of document.querySelectorAll('.inv-accept-perms')) {
-                if (c.dataset.invEmail === email) {
-                    c.querySelectorAll('.perm-toggle.active').forEach(el => {
-                        perms[el.dataset.perm] = true;
-                    });
-                    break;
-                }
-            }
+            const toggles = [...document.querySelectorAll('.inv-accept-perms')].find(c => c.dataset.invEmail === email);
+            const perms = readInvitationPerms(toggles);
             showLoading('Accepting invitation...');
             const r = await api('/api/invitations/accept', 'POST', { email, permissions: perms });
             hideLoading();

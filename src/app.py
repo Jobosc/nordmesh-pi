@@ -7,11 +7,16 @@ from datetime import datetime, timezone
 from flask import Flask, render_template, request, jsonify
 import connection_log
 import nordvpn
+import role
+import role_routes
+import routing_routes
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger(__name__)
 
 app = Flask(__name__, template_folder='../templates')
+app.register_blueprint(role_routes.blueprint)
+app.register_blueprint(routing_routes.blueprint)
 
 
 def _env_int(name: str, default: int, minimum: int) -> int:
@@ -78,7 +83,7 @@ def index():
 
 @app.route("/api/status")
 def api_status():
-    return jsonify(nordvpn.get_status())
+    return jsonify({**nordvpn.get_status(), "role": role.get_role()})
 
 
 @app.route("/api/health")
