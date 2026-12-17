@@ -1,8 +1,6 @@
-"""Unit tests for nordvpn.py peer management: _parse_peer_list, list_peers, set_permission, set_all_permissions, set_nickname, remove_peer."""
+"""Unit tests for nordvpn.py peer management: _parse_peer_list, list_peers, set_nickname, remove_peer."""
 
 from unittest.mock import patch
-
-import pytest
 
 import nordvpn
 
@@ -234,86 +232,6 @@ class TestListPeers:
     def test_returns_empty_on_error(self):
         with patch("nordvpn._run", return_value=(1, "", "meshnet is not enabled")):
             assert nordvpn.list_peers() == []
-
-
-# ---------------------------------------------------------------------------
-# set_permission
-# ---------------------------------------------------------------------------
-
-class TestSetPermission:
-    def test_allow(self):
-        with patch("nordvpn._run", return_value=(0, "ok", "")) as mock_run:
-            ok, _ = nordvpn.set_permission("peer.nord", "incoming", True)
-        assert ok is True
-        cmd = mock_run.call_args[0][0]
-        assert "allow" in cmd
-        assert "peer.nord" in cmd
-
-    def test_deny(self):
-        with patch("nordvpn._run", return_value=(0, "ok", "")) as mock_run:
-            ok, _ = nordvpn.set_permission("peer.nord", "routing", False)
-        assert ok is True
-        cmd = mock_run.call_args[0][0]
-        assert "deny" in cmd
-        assert "peer.nord" in cmd
-
-    def test_perm_name_in_command(self):
-        with patch("nordvpn._run", return_value=(0, "", "")) as mock_run:
-            nordvpn.set_permission("peer.nord", "fileshare", True)
-        cmd = mock_run.call_args[0][0]
-        assert "fileshare" in cmd
-
-    def test_failure(self):
-        with patch("nordvpn._run", return_value=(1, "", "error")):
-            ok, _ = nordvpn.set_permission("peer.nord", "incoming", True)
-        assert ok is False
-
-
-# ---------------------------------------------------------------------------
-# set_all_permissions
-# ---------------------------------------------------------------------------
-
-class TestSetAllPermissions:
-    def test_returns_results_for_each_perm(self):
-        with patch("nordvpn._run", return_value=(0, "ok", "")):
-            results = nordvpn.set_all_permissions(
-                "peer.nord",
-                {"incoming": True, "routing": False}
-            )
-        assert len(results) == 2
-        perms_returned = {r[0] for r in results}
-        assert "incoming" in perms_returned
-        assert "routing" in perms_returned
-
-    def test_all_success(self):
-        with patch("nordvpn._run", return_value=(0, "ok", "")):
-            results = nordvpn.set_all_permissions(
-                "peer.nord",
-                {"incoming": True, "routing": True}
-            )
-        assert all(r[1] for r in results)
-
-    def test_partial_failure(self):
-        call_count = 0
-
-        def fake_run(cmd, **kwargs):
-            nonlocal call_count
-            call_count += 1
-            return (0, "ok", "") if call_count == 1 else (1, "", "error")
-
-        with patch("nordvpn._run", side_effect=fake_run):
-            results = nordvpn.set_all_permissions(
-                "peer.nord",
-                {"incoming": True, "routing": True}
-            )
-        successes = [r[1] for r in results]
-        assert True in successes
-        assert False in successes
-
-    def test_empty_perms(self):
-        with patch("nordvpn._run", return_value=(0, "", "")):
-            results = nordvpn.set_all_permissions("peer.nord", {})
-        assert results == []
 
 
 # ---------------------------------------------------------------------------

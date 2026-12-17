@@ -69,7 +69,7 @@ class TestAPIPeers:
 class TestAPISetPermissions:
     def test_success(self, client):
         results = [("incoming", True, "ok"), ("routing", True, "ok")]
-        with patch("nordvpn.set_all_permissions", return_value=results):
+        with patch("peer_permissions.set_all_permissions", return_value=results):
             resp = client.post(
                 "/api/peers/peer.nord/permissions",
                 json={"incoming": True, "routing": True}
@@ -79,13 +79,13 @@ class TestAPISetPermissions:
         assert data[0]["success"] is True
 
     def test_peer_with_dots_in_name(self, client):
-        with patch("nordvpn.set_all_permissions", return_value=[]) as mock_fn:
+        with patch("peer_permissions.set_all_permissions", return_value=[]) as mock_fn:
             client.post("/api/peers/my.peer.nord/permissions", json={})
         mock_fn.assert_called_once_with("my.peer.nord", {})
 
     def test_response_structure(self, client):
         results = [("incoming", False, "permission denied")]
-        with patch("nordvpn.set_all_permissions", return_value=results):
+        with patch("peer_permissions.set_all_permissions", return_value=results):
             resp = client.post("/api/peers/peer.nord/permissions", json={"incoming": False})
         item = resp.get_json()[0]
         assert "permission" in item

@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from flask import Flask, render_template, request, jsonify
 import connection_log
 import nordvpn
+import peer_permissions
 import role
 import role_routes
 import routing_routes
@@ -159,7 +160,7 @@ def api_peers():
 @app.route("/api/peers/<path:peer>/permissions", methods=["POST"])
 def api_set_permissions(peer):
     perms = request.json
-    results = nordvpn.set_all_permissions(peer, perms)
+    results = peer_permissions.set_all_permissions(peer, perms)
     return jsonify([{"permission": p, "success": s, "message": m} for p, s, m in results])
 
 

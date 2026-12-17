@@ -17,12 +17,21 @@ INVITATION_FLAGS = {
     "--allow-local-network-access": ("local_network", True),
     "--allow-peer-send-files": ("fileshare", True),
 }
-PEER_PERMISSIONS = {"incoming": "incoming", "routing": "routing", "local": "local_network", "fileshare": "fileshare"}
+PEER_PERMISSIONS = {
+    "incoming": "incoming",
+    "routing": "routing",
+    "local": "local_network",
+    "fileshare": "fileshare",
+    "auto-accept": "auto_accept",
+}
+GRANTING_ACTIONS = {"allow": True, "deny": False}
+AUTO_ACCEPT_ACTIONS = {"enable": True, "disable": False}
 PERMISSION_LINES = [
     ("Allow Incoming Traffic", "incoming"),
     ("Allow Routing", "routing"),
     ("Allow Local Network Access", "local_network"),
     ("Allow Sending Files", "fileshare"),
+    ("Accept Fileshare Automatically", "auto_accept"),
     ("Allows Incoming Traffic", "allows_incoming"),
     ("Allows Routing", "allows_routing"),
     ("Allows Local Network Access", "allows_local_network"),
@@ -170,9 +179,10 @@ def peer_remove(state, args):
 
 def peer_permission(state, args):
     permission, action, name = args
-    if action not in ("allow", "deny"):
+    actions = AUTO_ACCEPT_ACTIONS if permission == "auto-accept" else GRANTING_ACTIONS
+    if action not in actions:
         raise Failure(f"No help topic for '{action}'")
-    find_peer(state, name)["permissions"][PEER_PERMISSIONS[permission]] = action == "allow"
+    find_peer(state, name)["permissions"][PEER_PERMISSIONS[permission]] = actions[action]
     return f"Permission '{permission}' for '{name}' has been updated."
 
 

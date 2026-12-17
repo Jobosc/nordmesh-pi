@@ -460,32 +460,6 @@ def _invitation_section(line: str) -> str | None:
     return next((name for name in ("sent", "received") if name in low), None)
 
 
-# --- Permissions ---
-PERMISSIONS = [
-    ("incoming", "Allow incoming traffic"),
-    ("routing", "Allow traffic routing"),
-    ("local", "Allow local network access"),
-    ("fileshare", "Allow file sharing"),
-    ("auto-accept", "Auto-accept file transfers"),
-]
-
-
-def set_permission(peer: str, perm: str, allow: bool) -> tuple[bool, str]:
-    """Set a specific permission for a peer. perm is one of: incoming, routing, local, fileshare, auto-accept."""
-    action = "allow" if allow else "deny"
-    code, out, err = _run(["nordvpn", "meshnet", "peer", perm, action, peer])
-    return code == 0, out or err
-
-
-def set_all_permissions(peer: str, perms: dict[str, bool]) -> list[tuple[str, bool, str]]:
-    """Set multiple permissions at once. Returns list of (perm, success, message)."""
-    results = []
-    for perm, allow in perms.items():
-        ok, msg = set_permission(peer, perm, allow)
-        results.append((perm, ok, msg))
-    return results
-
-
 # --- Invitations ---
 
 _INVITATION_FLAGS = {

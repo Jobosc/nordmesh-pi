@@ -147,6 +147,13 @@ class TestDeviceAndPeerSettings:
         assert result[0]["success"] is True
         assert _peers(client)["exit-everest.nord"]["permissions"]["local_network"] is True
 
+    def test_auto_accept_can_be_switched_on_and_off(self, client):
+        url = "/api/peers/exit-everest.nord/permissions"
+        assert client.post(url, json={"auto-accept": True}).get_json()[0]["success"] is True
+        assert _peers(client)["exit-everest.nord"]["permissions"]["auto_accept"] is True
+        assert client.post(url, json={"auto-accept": False}).get_json()[0]["success"] is True
+        assert _peers(client)["exit-everest.nord"]["permissions"]["auto_accept"] is False
+
     def test_peer_can_be_nicknamed_and_removed(self, client):
         client.post("/api/peers/exit-everest.nord/nickname", json={"nickname": "gateway"})
         assert _peers(client)["exit-everest.nord"]["nickname"] == "gateway"
